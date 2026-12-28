@@ -15,8 +15,11 @@ use App\Http\Controllers\DiscountController;
 use App\Http\Controllers\TaxController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\BatchInventoryController;
+use App\Http\Controllers\BatchExpiryReportController;
 use App\Http\Controllers\GoodReceiveNoteController;
 use App\Http\Controllers\PurchaseExpenseController;
+use App\Http\Controllers\ShopExpenseController;
 use App\Http\Controllers\SaleController;
 use App\Http\Controllers\CashDrawerController;
 use App\Http\Controllers\QuotationController;
@@ -164,9 +167,12 @@ Route::middleware(['auth', 'role:0,1,3'])->group(function () {
 */
 Route::middleware(['auth', 'role:0,1,3'])->group(function () {
     // Inventory Management - Custom product routes BEFORE resource routes to avoid conflicts
+    Route::get('/inventory/batches', [BatchInventoryController::class, 'index'])->name('inventory.batches.index');
+    Route::post('/inventory/batches/{batch}/adjust', [BatchInventoryController::class, 'adjust'])->name('inventory.batches.adjust');
     Route::get('/products/fifo-price/{productId}', [ProductController::class, 'getFifoPricingInfo'])->name('products.fifo-price');
     Route::post('/products/pricing-by-batch', [ProductController::class, 'getPricingInfoByBatch'])->name('products.pricing-by-batch');
     Route::post('products/{product}/duplicate', [ProductController::class, 'duplicate'])->name('products.duplicate');
+    Route::post('products/{product}/stock-update', [ProductController::class, 'stockUpdate'])->name('products.stock-update');
     Route::post('products/log-activity', [ProductController::class, 'logActivity'])->name('products.log-activity');
 
     // Product resource routes
@@ -191,6 +197,12 @@ Route::middleware(['auth', 'role:0,3,4'])->group(function () {
 
 });
 
+Route::middleware(['auth', 'role:0,1,2,3'])->group(function () {
+    Route::resource('shop-expenses', ShopExpenseController::class, [
+        'only' => ['index', 'store', 'update', 'destroy'],
+    ]);
+});
+
 
 /*
 |--------------------------------------------------------------------------
@@ -201,9 +213,27 @@ Route::middleware(['auth', 'role:0,1,2'])->group(function () {
     // Sales Management
     Route::resource('sales', SaleController::class, ['only' => ['index', 'store', 'update', 'destroy']]);
     Route::get('/sales-history', [SaleController::class, 'salesHistory'])->name('sales.all');
+    Route::get('/credit-bills', [SaleController::class, 'creditBills'])->name('sales.credit-bills');
+    Route::post('/credit-bills/pay', [SaleController::class, 'payCreditBill'])->name('sales.credit-bills.pay');
+    Route::delete('/credit-bills/{saleId}', [SaleController::class, 'destroy'])
+        ->whereNumber('saleId')
+        ->name('sales.credit-bills.destroy');
     Route::post('/cash-drawer/open', [CashDrawerController::class, 'open'])->name('cash-drawer.open');
     Route::post('/cash-drawer/close', [CashDrawerController::class, 'close'])->name('cash-drawer.close');
 });
+
+Route::middleware(['auth', 'role:0,1,3'])
+    ->prefix('reports/batch-expiry')
+    ->name('reports.batch-expiry.')
+    ->group(function () {
+        Route::get('/{report}/export/{format}', [BatchExpiryReportController::class, 'export'])
+            ->whereIn('report', \App\Services\BatchExpiryReportService::REPORTS)
+            ->whereIn('format', ['xlsx', 'pdf'])
+            ->name('export');
+        Route::get('/{report?}', [BatchExpiryReportController::class, 'index'])
+            ->whereIn('report', \App\Services\BatchExpiryReportService::REPORTS)
+            ->name('index');
+    });
 
 /*
 |--------------------------------------------------------------------------
@@ -275,7 +305,7 @@ Route::middleware(['auth', 'role:0,1,2,3'])->group(function () {
         // Product Movements Report - Track all inventory movements
         Route::get('/product-movements', [ReportController::class, 'productMovementReport'])->name('product-movements');
 
-        // Export Routes
+        // Export Routessales-history
         Route::get('/export/pdf', [ReportController::class, 'exportPdf'])->name('export.pdf');
         Route::get('/export/excel', [ReportController::class, 'exportExcel'])->name('export.excel');
         Route::get('/export/product-stock/pdf', [ReportController::class, 'exportProductStockPdf'])->name('export.product-stock.pdf');
@@ -308,10 +338,6 @@ Route::middleware(['auth', 'role:0,1,2,3'])->group(function () {
         Route::get('/export/low-stock-shop/pdf', [ReportController::class, 'exportLowStockShopPdf'])->name('export.low-stock-shop.pdf');
         Route::get('/export/low-stock-shop/csv', [ReportController::class, 'exportLowStockShopCsv'])->name('export.low-stock-shop.csv');
 
-        // Products Low Stock - Store
-        Route::get('/low-stock-store', [ReportController::class, 'lowStockStoreReport'])->name('low-stock-store');
-        Route::get('/export/low-stock-store/pdf', [ReportController::class, 'exportLowStockStorePdf'])->name('export.low-stock-store.pdf');
-        Route::get('/export/low-stock-store/csv', [ReportController::class, 'exportLowStockStoreCsv'])->name('export.low-stock-store.csv');
         // Product Movement Based Sales Optimization Report
         Route::get('/product-movement-sales-optimization', [ReportController::class, 'productMovementSalesOptimizationReport'])->name('product-movement-sales-optimization');
         Route::get('/export/product-movement-sales-optimization/pdf', [ReportController::class, 'exportProductMovementSalesOptimizationPdf'])->name('export.product-movement-sales-optimization.pdf');
@@ -328,6 +354,7 @@ Route::middleware(['auth', 'role:0,1,2'])->group(function () {
     Route::prefix('reports')->name('reports.')->group(function () {
         // Sales Report - Sales by type with income
         Route::get('/sales', [ReportController::class, 'salesReport'])->name('sales');
+        Route::get('/export/sales/pdf', [ReportController::class, 'exportSalesReportPdf'])->name('export.sales.pdf');
         Route::get('/export/pdf', [ReportController::class, 'exportPdf'])->name('export.pdf');
         Route::get('/export/excel', [ReportController::class, 'exportExcel'])->name('export.excel');
     });
@@ -348,10 +375,6 @@ Route::middleware(['auth', 'role:0,1, 2,3'])->group(function () {
         Route::get('/export/low-stock-shop/pdf', [ReportController::class, 'exportLowStockShopPdf'])->name('export.low-stock-shop.pdf');
         Route::get('/export/low-stock-shop/csv', [ReportController::class, 'exportLowStockShopCsv'])->name('export.low-stock-shop.csv');
 
-        // Products Low Stock - Store
-        Route::get('/low-stock-store', [ReportController::class, 'lowStockStoreReport'])->name('low-stock-store');
-        Route::get('/export/low-stock-store/pdf', [ReportController::class, 'exportLowStockStorePdf'])->name('export.low-stock-store.pdf');
-        Route::get('/export/low-stock-store/csv', [ReportController::class, 'exportLowStockStoreCsv'])->name('export.low-stock-store.csv');
 
         // Product Movements Report - Track all inventory movements
         Route::get('/product-movements', [ReportController::class, 'productMovementReport'])->name('product-movements');
@@ -389,6 +412,7 @@ Route::middleware(['auth', 'role:0,1,2,3'])->group(function () {
     // Return Routes (Admin & Manager Only)
     Route::prefix('return')->name('return.')->group(function () {
         Route::get('/', [ReturnController::class, 'index'])->name('index');
+        Route::get('/{return}/export/bill/pdf', [ReturnController::class, 'exportBillPdf'])->name('export.bill.pdf');
         Route::get('/{return}', [ReturnController::class, 'show'])->name('show');
         Route::post('/', [ReturnController::class, 'store'])->name('store');
         Route::post('/from-sales', [ReturnController::class, 'createFromSales'])->name('create-from-sales');

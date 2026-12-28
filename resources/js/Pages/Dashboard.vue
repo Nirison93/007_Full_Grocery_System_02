@@ -75,7 +75,7 @@ onMounted(() => {
 
           <button
             type="button"
-            v-if="[0, 1, 2, 3].includes($page.props.auth.user.role)"
+            v-if="[0, 1, 2].includes($page.props.auth.user.role)"
             @click="setActiveTab('shops')"
             :class="[
               activeTab === 'shops'
@@ -127,6 +127,7 @@ onMounted(() => {
           <span class="text-2xl">📦</span> {{ $t('dashboard.inventory_management') }}
         </h3>
         <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+
           <Link
             v-if="[0, 1 ,3].includes($page.props.auth.user.role)"
             :href="route('products.index')"
@@ -137,7 +138,7 @@ onMounted(() => {
             <div class="text-sm text-gray-600">{{ $t('products.create_manage') }}</div>
           </Link>
 
-          <Link
+          <!-- <Link
             v-if="[0, 1].includes($page.props.auth.user.role)"
             :href="route('brands.index')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -145,7 +146,7 @@ onMounted(() => {
             <div class="text-3xl mb-3">⭐</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('brands.title') }}</div>
             <div class="text-sm text-gray-600">{{ $t('brands.manage_product_brands') }}</div>
-          </Link>
+          </Link> -->
 
           <Link
             v-if="[0, 1, 3].includes($page.props.auth.user.role)"
@@ -157,7 +158,7 @@ onMounted(() => {
             <div class="text-sm text-gray-600">{{ $t('categories.organize') }}</div>
           </Link>
 
-          <Link
+          <!-- <Link
             v-if="[0, 1, 3].includes($page.props.auth.user.role)"
             :href="route('types.index')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -165,7 +166,7 @@ onMounted(() => {
             <div class="text-3xl mb-3">🧩</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('types.title') }}</div>
             <div class="text-sm text-gray-600">{{ $t('types.manage_product_types') }}</div>
-          </Link>
+          </Link> -->
 
           <Link
             v-if="[0, 1].includes($page.props.auth.user.role)"
@@ -177,7 +178,7 @@ onMounted(() => {
             <div class="text-sm text-gray-600">{{ $t('units.manage') }}</div>
           </Link>
 
-          <Link
+          <!-- <Link
             v-if="[0, 1 ,3].includes($page.props.auth.user.role)"
             :href="route('suppliers.index')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -185,9 +186,9 @@ onMounted(() => {
             <div class="text-3xl mb-3">🚚</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('suppliers.title') }}</div>
             <div class="text-sm text-gray-600">{{ $t('suppliers.manage_info') }}</div>
-          </Link>
+          </Link> -->
 
-          <Link
+          <!-- <Link
             v-if="[0, 1 ,3].includes($page.props.auth.user.role)"
             :href="route('good-receive-notes.index')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -195,7 +196,7 @@ onMounted(() => {
             <div class="text-3xl mb-3">📦</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('grn.title') }}</div>
             <div class="text-sm text-gray-600">{{ $t('grn.view_create') }}</div>
-          </Link>
+          </Link> -->
         </div>
       </div>
 
@@ -228,7 +229,7 @@ onMounted(() => {
             <div class="text-sm text-gray-600">{{ $t('discounts.manage') }}</div>
           </Link>
 
-          <Link
+          <!-- <Link
             v-if="[0, 1, 3].includes($page.props.auth.user.role)"
             :href="route('taxes.index')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -236,9 +237,9 @@ onMounted(() => {
             <div class="text-3xl mb-3">📊</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('taxes.title') }}</div>
             <div class="text-sm text-gray-600">{{ $t('taxes.manage') }}</div>
-          </Link>
+          </Link> -->
 
-          <Link
+          <!-- <Link
             v-if="[0, 1, 2].includes($page.props.auth.user.role)"
             :href="route('sales.index')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -246,7 +247,7 @@ onMounted(() => {
             <div class="text-3xl mb-3">💳</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('sales.title') }}</div>
             <div class="text-sm text-gray-600">{{ $t('sales.manage') }}</div>
-          </Link>
+          </Link> -->
 
           <Link
             v-if="[0, 1, 2].includes($page.props.auth.user.role)"
@@ -259,6 +260,26 @@ onMounted(() => {
           </Link>
 
           <Link
+            v-if="[0, 1, 2, 3].includes($page.props.auth.user.role)"
+            :href="route('shop-expenses.index')"
+            class="group bg-white p-5 rounded-xl border border-amber-200 shadow-sm hover:shadow-xl hover:border-amber-300 hover:-translate-y-0.5 transition-all duration-300"
+          >
+            <div class="text-3xl mb-3">💸</div>
+            <div class="font-semibold text-gray-900 mb-1">Shop Expenses</div>
+            <div class="text-sm text-gray-600">Record and manage company expenses</div>
+          </Link>
+
+          <Link
+            v-if="[0, 1, 2].includes($page.props.auth.user.role)"
+            :href="route('sales.credit-bills')"
+            class="group bg-white p-5 rounded-xl border border-red-200 shadow-sm hover:shadow-xl hover:border-red-300 hover:-translate-y-0.5 transition-all duration-300"
+          >
+            <div class="text-3xl mb-3">🧾</div>
+            <div class="font-semibold text-gray-900 mb-1">Credit Bills</div>
+            <div class="text-sm text-gray-600">View and pay customer credit balances</div>
+          </Link>
+
+          <!-- <Link
             v-if="[0, 1, 3].includes($page.props.auth.user.role)"
             :href="route('quotations.index')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -266,9 +287,9 @@ onMounted(() => {
             <div class="text-3xl mb-3">📄</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('quotations.title') }}</div>
             <div class="text-sm text-gray-600">{{ $t('quotations.manage') }}</div>
-          </Link>
+          </Link> -->
 
-          <Link
+          <!-- <Link
             v-if="[0, 1, 3].includes($page.props.auth.user.role)"
             :href="route('quotation.edit')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -276,9 +297,9 @@ onMounted(() => {
             <div class="text-3xl mb-3">✏️</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('quotations.edit') }}</div>
             <div class="text-sm text-gray-600">{{ $t('quotations.update') }}</div>
-          </Link>
+          </Link> -->
 
-          <a
+          <!-- <a
             v-if="[0, 1].includes($page.props.auth.user.role)"
             href="/stock-transfer-returns"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300 block"
@@ -286,7 +307,7 @@ onMounted(() => {
             <div class="text-3xl mb-3">🔄</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('sales.transfer_returns') }}</div>
             <div class="text-sm text-gray-600">{{ $t('sales.manage_transfer_returns') }}</div>
-          </a>
+          </a> -->
 
           <Link
             v-if="[0, 1, 2, 3].includes($page.props.auth.user.role)"
@@ -297,7 +318,7 @@ onMounted(() => {
             <div class="font-semibold text-gray-900 mb-1">{{ $t('sales.returns') }}</div>
             <div class="text-sm text-gray-600">{{ $t('sales.manage_returns') }}</div>
           </Link>
-
+<!-- 
           <Link
             v-if="[0, 1].includes($page.props.auth.user.role)"
             :href="route('reports.expenses')"
@@ -306,7 +327,7 @@ onMounted(() => {
             <div class="text-3xl mb-3">💸</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('sales.supplier_payments') }}</div>
             <div class="text-sm text-gray-600">{{ $t('sales.payment_summary') }}</div>
-          </Link>
+          </Link> -->
         </div>
       </div>
 
@@ -319,6 +340,27 @@ onMounted(() => {
           <span class="text-2xl">📊</span> {{ $t('dashboard.report_management') }}
         </h3>
         <div class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+
+          <Link
+            v-if="[0, 1, 2].includes($page.props.auth.user.role)"
+            :href="route('reports.sales')"
+            class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
+          >
+            <div class="text-3xl mb-3">🧾</div>
+            <div class="font-semibold text-gray-900 mb-1">Sales Report</div>
+            <div class="text-sm text-gray-600">View sales, profit, cost and invoices</div>
+          </Link>
+
+          <Link
+            v-if="[0, 1, 3].includes($page.props.auth.user.role)"
+            :href="route('reports.batch-expiry.index', { report: 'dashboard' })"
+            class="group bg-white p-5 rounded-xl border border-emerald-200 shadow-sm hover:shadow-xl hover:border-emerald-300 hover:-translate-y-0.5 transition-all duration-300"
+          >
+            <div class="text-3xl mb-3">⏳</div>
+            <div class="font-semibold text-gray-900 mb-1">Batch &amp; Expiry Reports</div>
+            <div class="text-sm text-gray-600">Expiry alerts, batch stock, sales and returns</div>
+          </Link>
+          
           <Link
             v-if="[0, 1, 3].includes($page.props.auth.user.role)"
             :href="route('reports.low-stock-shop')"
@@ -327,16 +369,6 @@ onMounted(() => {
             <div class="text-3xl mb-3">🏪</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('reports.shop_low_stock') }}</div>
             <div class="text-sm text-gray-600">{{ $t('reports.shop_low_stock_desc') }}</div>
-          </Link>
-
-          <Link
-            v-if="[0, 1, 3].includes($page.props.auth.user.role)"
-            :href="route('reports.low-stock-store')"
-            class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
-          >
-            <div class="text-3xl mb-3">🏬</div>
-            <div class="font-semibold text-gray-900 mb-1">{{ $t('reports.store_low_stock') }}</div>
-            <div class="text-sm text-gray-600">{{ $t('reports.store_low_stock_desc') }}</div>
           </Link>
 
           <Link
@@ -389,7 +421,7 @@ onMounted(() => {
             <div class="text-sm text-gray-600">{{ $t('reports.sales_optimization_desc') }}</div>
           </Link>
 
-          <Link
+          <!-- <Link
             v-if="[0].includes($page.props.auth.user.role)"
             :href="route('reports.activity-log')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -397,9 +429,9 @@ onMounted(() => {
             <div class="text-3xl mb-3">📝</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('reports.activity_log') }}</div>
             <div class="text-sm text-gray-600">{{ $t('reports.activity_log_desc') }}</div>
-          </Link>
+          </Link> -->
 
-          <Link
+          <!-- <Link
             v-if="[0].includes($page.props.auth.user.role)"
             :href="route('reports.sync')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -407,7 +439,7 @@ onMounted(() => {
             <div class="text-3xl mb-3">🔄</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('reports.sync_report') }}</div>
             <div class="text-sm text-gray-600">{{ $t('reports.sync_report_desc') }}</div>
-          </Link>
+          </Link> -->
         </div>
       </div>
 
@@ -429,16 +461,16 @@ onMounted(() => {
             <div class="text-sm text-gray-600">{{ $t('settings.app_settings_configure') }}</div>
           </Link>
 
-          <Link
+          <!-- <Link
             :href="route('settings.sync')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
           >
             <div class="text-3xl mb-3">🔄</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('settings.sync_settings') }}</div>
             <div class="text-sm text-gray-600">{{ $t('settings.sync_settings_desc') }}</div>
-          </Link>
+          </Link> -->
 
-          <Link
+          <!-- <Link
             v-if="![1].includes($page.props.auth.user.role)"
             :href="route('backup.settings')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
@@ -446,7 +478,7 @@ onMounted(() => {
             <div class="text-3xl mb-3">💾</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('settings.database_backup') }}</div>
             <div class="text-sm text-gray-600">{{ $t('settings.database_backup_desc') }}</div>
-          </Link>
+          </Link> -->
 
           <Link
             :href="route('settings.bill')"
@@ -457,14 +489,14 @@ onMounted(() => {
             <div class="text-sm text-gray-600">{{ $t('settings.bill_settings_desc') }}</div>
           </Link>
 
-          <Link
+          <!-- <Link
             :href="route('import-export')"
             class="group bg-white p-5 rounded-xl border border-gray-200 shadow-sm hover:shadow-xl hover:border-gray-300 hover:-translate-y-0.5 transition-all duration-300"
           >
             <div class="text-3xl mb-3">📁</div>
             <div class="font-semibold text-gray-900 mb-1">{{ $t('settings.import_export') }}</div>
             <div class="text-sm text-gray-600">{{ $t('settings.import_export_desc') }}</div>
-          </Link>
+          </Link> -->
         </div>
       </div>
     </div>

@@ -7,6 +7,7 @@ use App\Models\Income;
 use App\Models\Sale;
 use App\Models\Product;
 use App\Models\Expense;
+use App\Models\ShopExpense;
 use App\Models\Supplier;
 use App\Models\GoodsReceivedNote;
 use App\Models\GoodsReceivedNoteProduct;
@@ -17,6 +18,8 @@ use App\Models\SalesProduct;
 use App\Models\SalesReturnProduct;
 use App\Models\CashDrawer;
 use App\Models\User;
+use App\Models\Brand;
+use App\Models\Category;
 use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -454,34 +457,13 @@ class ReportController extends Controller
      */
     public function exportProductStockPdf()
     {
-        // Commented out - requires barryvdh/laravel-dompdf package
-        /*
-        $productsStock = Product::select('id', 'name',   'qty', 'retail_price', 'wholesale_price')
-            ->orderBy('name')
-            ->get();
-
-        $pdf = Pdf::loadView('reports.Components.product-stock-pdf', [
-            'productsStock' => $productsStock,
-            'reportDate' => date('Y-m-d'),
-        ]);
-
-        return $pdf->download('product-stock-report-' . date('Y-m-d') . '.pdf');
-        */
-        $productsStock = Product::with(['purchaseUnit:id,symbol,name', 'transferUnit:id,symbol,name', 'salesUnit:id,symbol,name'])
+        $productsStock = Product::with(['salesUnit:id,symbol,name'])
             ->orderBy('name')
             ->get()
             ->map(function($p) {
-                // Calculate loose bundles (store_quantity_in_transfer_unit is total, loose is the remainder)
-                $purchaseQty = $p->store_quantity_in_purchase_unit ?? 0;
-                $rate = $p->purchase_to_transfer_rate ?? 1;
-                $totalBundles = $purchaseQty * $rate;
-                $looseBundles = ($p->store_quantity_in_transfer_unit ?? 0) - $totalBundles;
-                $looseBundles = $looseBundles < 0 ? 0 : $looseBundles;
                 return [
                     'name' => $p->name,
                     'shop_qty_display' => $p->shop_quantity . ' ' . ($p->salesUnit->symbol ?? $p->salesUnit->name ?? ''),
-                    'store_qty_display' => $p->store_quantity_in_purchase_unit . ' ' . ($p->purchaseUnit->symbol ?? $p->purchaseUnit->name ?? ''),
-                    'loose_bundles' => $looseBundles . ' ' . ($p->transferUnit->symbol ?? $p->transferUnit->name ?? ''),
                 ];
             });
 
@@ -507,24 +489,13 @@ class ReportController extends Controller
      *
      * @return \Illuminate\Http\Response CSV stream download
      */
-    public function exportProductStockExcel()
+    public function exportProductStockExcel(Request $request)
     {
-        $productsStock = Product::with(['purchaseUnit:id,symbol,name', 'transferUnit:id,symbol,name', 'salesUnit:id,symbol,name'])
-            ->orderBy('name')
+        $filters = $this->validatedStockReportFilters($request);
+        $productsStock = $this->stockReportQuery($filters)
+            ->orderBy('products.name')
             ->get()
-            ->map(function($p) {
-                $purchaseQty = $p->store_quantity_in_purchase_unit ?? 0;
-                $rate = $p->purchase_to_transfer_rate ?? 1;
-                $totalBundles = $purchaseQty * $rate;
-                $looseBundles = ($p->store_quantity_in_transfer_unit ?? 0) - $totalBundles;
-                $looseBundles = $looseBundles < 0 ? 0 : $looseBundles;
-                return [
-                    'name' => $p->name,
-                    'shop_qty_display' => $p->shop_quantity . ' ' . ($p->salesUnit->symbol ?? $p->salesUnit->name ?? ''),
-                    'store_qty_display' => $p->store_quantity_in_purchase_unit . ' ' . ($p->purchaseUnit->symbol ?? $p->purchaseUnit->name ?? ''),
-                    'loose_bundles' => $looseBundles . ' ' . ($p->transferUnit->symbol ?? $p->transferUnit->name ?? ''),
-                ];
-            });
+            ->map(fn ($product) => $this->formatStockReportProduct($product));
 
         $filename = 'product-stock-report-' . date('Y-m-d') . '.csv';
         $headers = [
@@ -532,7 +503,24 @@ class ReportController extends Controller
             'Content-Disposition' => "attachment; filename=\"$filename\"",
         ];
 
-        $columns = ['Product Name','Shop Qty','Store Qty','Loose'];
+        $columns = [
+            'Product Name',
+            'SKU',
+            'Category',
+            'Brand',
+            'Available Stock Qty',
+            'Purchase Price (LKR)',
+            'Retail Price (LKR)',
+            'Wholesale Price (LKR)',
+            'Discount',
+            'Total Product Cost (LKR)',
+            'Expected Retail Value (LKR)',
+            'Total Sold Qty',
+            'Item Sales Revenue (LKR)',
+            'COGS (LKR)',
+            'Profit (LKR)',
+            'Stock Status',
+        ];
 
         $callback = function() use ($productsStock, $columns) {
             $file = fopen('php://output', 'w');
@@ -540,9 +528,21 @@ class ReportController extends Controller
             foreach ($productsStock as $p) {
                 fputcsv($file, [
                     $p['name'],
-                    $p['shop_qty_display'],
-                    $p['store_qty_display'],
-                    $p['loose_bundles'],
+                    $p['sku'],
+                    $p['category_name'],
+                    $p['brand_name'],
+                    $p['shop_quantity'],
+                    number_format($p['purchase_price'], 2, '.', ''),
+                    number_format($p['retail_price'], 2, '.', ''),
+                    number_format($p['wholesale_price'], 2, '.', ''),
+                    $p['discount_display'],
+                    number_format($p['total_product_cost'], 2, '.', ''),
+                    number_format($p['total_expected_retail_value'], 2, '.', ''),
+                    $p['total_sold_quantity'],
+                    number_format($p['total_item_sales_revenue'], 2, '.', ''),
+                    number_format($p['total_cogs'], 2, '.', ''),
+                    number_format($p['total_profit'], 2, '.', ''),
+                    $p['stock_status'],
                 ]);
             }
             fclose($file);
@@ -750,7 +750,7 @@ class ReportController extends Controller
         $paymentTypes = ['Cash', 'Card', 'Credit'];
 
         // Fetch all income records with sale information
-        $salesIncomeList = Income::with('sale')
+        $salesIncomeList = Income::with('sale.products')
             ->whereBetween('income_date', [$startDate, $endDate])
             ->orderBy('income_date', 'desc')
             ->orderBy('id', 'desc')
@@ -762,7 +762,8 @@ class ReportController extends Controller
                     'id' => $item->id,
                     'invoice_no' => $item->sale?->invoice_no ?? 'N/A',
                     'income_date' => $item->income_date,
-                    'amount' => number_format($item->sale?->total_amount ?? 0, 2),
+                    'amount' => number_format($item->amount ?? 0, 2),
+                    'discount' => number_format($this->getSalesIncomeDiscount($item, $isReturn), 2),
                     'type' => $type,
                     'is_return' => $isReturn,
                     'payment_type' => $item->payment_type,
@@ -808,7 +809,7 @@ class ReportController extends Controller
         $paymentTypes = ['Cash', 'Card', 'Credit'];
 
         // Fetch all income records with sale information
-        $salesIncomeList = Income::with('sale')
+        $salesIncomeList = Income::with('sale.products')
             ->whereBetween('income_date', [$startDate, $endDate])
             ->orderBy('income_date', 'desc')
             ->orderBy('id', 'desc')
@@ -820,7 +821,8 @@ class ReportController extends Controller
                     'id' => $item->id,
                     'invoice_no' => $item->sale?->invoice_no ?? 'N/A',
                     'income_date' => $item->income_date,
-                    'amount' => number_format($item->sale?->total_amount ?? 0, 2),
+                    'amount' => number_format($item->amount ?? 0, 2),
+                    'discount' => number_format($this->getSalesIncomeDiscount($item, $isReturn), 2),
                     'type' => $type,
                     'is_return' => $isReturn,
                     'payment_type' => $item->payment_type,
@@ -833,13 +835,14 @@ class ReportController extends Controller
             $handle = fopen('php://output', 'w');
 
             // CSV header
-            fputcsv($handle, ['Invoice No', 'Income Date', 'Amount', 'Type', 'Payment Type']);
+            fputcsv($handle, ['Invoice No', 'Income Date', 'Discount', 'Amount', 'Type', 'Payment Type']);
 
             // CSV rows
             foreach ($salesIncomeList as $income) {
                 fputcsv($handle, [
                     $income['invoice_no'],
                     $income['income_date'],
+                    $currency . ' ' . $income['discount'],
                     $currency . ' ' . $income['amount'],
                     $income['type'],
                     $income['payment_type_name'],
@@ -1004,8 +1007,7 @@ class ReportController extends Controller
      *
      * Shows sales data with filtering options:
      * - Date range
-     * - Sale type (Retail/Wholesale)
-     * - Payment type (Cash/Card/Credit)
+     * - Price type (Purchase/Wholesale/Retail)
      * Includes sales returns adjustment and balance tracking.
      *
      * @param Request $request - Contains filter parameters
@@ -1013,9 +1015,41 @@ class ReportController extends Controller
      */
     public function salesReport(Request $request)
     {
-        $startDate = $request->input('start_date', Carbon::now()->startOfMonth()->format('Y-m-d'));
-        $endDate = $request->input('end_date', Carbon::now()->format('Y-m-d'));
-           $currencySymbol  = CompanyInformation::first();
+        $validated = $request->validate([
+            'start_date' => 'nullable|date_format:Y-m-d',
+            'end_date' => 'nullable|date_format:Y-m-d',
+            'price_type' => 'nullable|in:all,purchase,wholesale,retail',
+        ]);
+        $startDate = $validated['start_date'] ?? Carbon::now()->startOfMonth()->format('Y-m-d');
+        $endDate = $validated['end_date'] ?? Carbon::now()->format('Y-m-d');
+        $priceTypeFilter = $validated['price_type'] ?? 'all';
+        $currencySymbol = CompanyInformation::first();
+
+        $applyPriceTypeFilter = function ($query) use ($priceTypeFilter) {
+            if ($priceTypeFilter === 'purchase') {
+                return $query->where('sales.price_type', 'purchase');
+            }
+
+            if ($priceTypeFilter === 'wholesale') {
+                return $query->where(function ($query) {
+                    $query->where('sales.price_type', 'wholesale')
+                        ->orWhere(function ($query) {
+                            $query->whereNull('sales.price_type')->where('sales.type', 2);
+                        });
+                });
+            }
+
+            if ($priceTypeFilter === 'retail') {
+                return $query->where(function ($query) {
+                    $query->where('sales.price_type', 'retail')
+                        ->orWhere(function ($query) {
+                            $query->whereNull('sales.price_type')->where('sales.type', 1);
+                        });
+                });
+            }
+
+            return $query;
+        };
 
         // Income summary by payment type
         $incomeSummary = Income::select(
@@ -1039,27 +1073,28 @@ class ReportController extends Controller
         $totalIncome = Income::whereBetween('income_date', [$startDate, $endDate])->sum('amount');
 
         // Sales summary with returns
-        $salesSummary = Sale::select(
+        $salesSummary = $applyPriceTypeFilter(Sale::select(
                 'type',
                 DB::raw('COUNT(*) as total_sales'),
                 DB::raw('SUM(total_amount) as gross_total'),
                 DB::raw('SUM(discount) as total_discount'),
                 DB::raw('SUM(net_amount) as net_total'),
                 DB::raw('SUM(balance) as total_balance')
-            )
+            ))
             ->whereBetween('sale_date', [$startDate, $endDate])
             ->groupBy('type')
             ->get()
-            ->map(function ($item) use ($startDate, $endDate) {
+            ->map(function ($item) use ($startDate, $endDate, $applyPriceTypeFilter) {
                 $types = [1 => 'Retail', 2 => 'Wholesale'];
 
-                $totalReturns = DB::table('sales_return')
+                $returnsQuery = DB::table('sales_return')
                     ->join('sales', 'sales_return.sale_id', '=', 'sales.id')
                     ->join('sales_return_products', 'sales_return.id', '=', 'sales_return_products.sales_return_id')
                     ->where('sales.type', $item->type)
                     ->where('sales_return.status', 1)
-                    ->whereBetween('sales.sale_date', [$startDate, $endDate])
-                    ->sum('sales_return_products.total');
+                    ->whereBetween('sales.sale_date', [$startDate, $endDate]);
+                $applyPriceTypeFilter($returnsQuery);
+                $totalReturns = $returnsQuery->sum('sales_return_products.total');
 
                 $netTotalAfterReturns = $item->net_total - $totalReturns;
 
@@ -1076,28 +1111,134 @@ class ReportController extends Controller
                 ];
             });
 
-        $totalSalesCount = Sale::whereBetween('sale_date', [$startDate, $endDate])->count();
+        $totalSalesCount = $applyPriceTypeFilter(Sale::query())
+            ->whereBetween('sale_date', [$startDate, $endDate])
+            ->count();
+
+        $salesDetails = $applyPriceTypeFilter(Sale::with([
+                'customer:id,name',
+                'user:id,name',
+                'products:id,sale_id,product_id,quantity,price,original_price,product_discount_amount,total,discount_amount,net_amount,is_return',
+                'products.product:id,name,purchase_price',
+            ]))
+            ->whereBetween('sale_date', [$startDate, $endDate])
+            ->orderByDesc('sale_date')
+            ->orderByDesc('id')
+            ->paginate(25)
+            ->withQueryString()
+            ->through(function ($sale) {
+                $activeProducts = $sale->products->where('is_return', false);
+                $itemsSold = (float) $activeProducts->sum('quantity');
+                $cost = (float) $activeProducts->sum(function ($item) {
+                    return (float) $item->quantity * (float) ($item->product->purchase_price ?? 0);
+                });
+                $revenue = (float) $activeProducts->sum('net_amount');
+                $returnedAmount = (float) $sale->products
+                    ->where('is_return', true)
+                    ->sum('net_amount');
+
+                return [
+                    'id' => $sale->id,
+                    'invoice_no' => $sale->invoice_no,
+                    'sale_date' => optional($sale->sale_date)->format('Y-m-d'),
+                    'customer' => $sale->customer?->name ?: 'Walk-in Customer',
+                    'cashier' => $sale->user?->name,
+                    'sale_type' => $sale->type == 2 ? 'Wholesale' : 'Retail',
+                    'price_type' => ucfirst($sale->price_type ?: ($sale->type == 2 ? 'wholesale' : 'retail')) . ' Price',
+                    'items_sold' => number_format($itemsSold, 2),
+                    'subtotal' => number_format((float) $sale->total_amount, 2),
+                    'discount' => number_format((float) $sale->discount, 2),
+                    'net_amount' => number_format((float) $revenue, 2),
+                    'cost' => number_format($cost, 2),
+                    'profit' => number_format($revenue - $cost, 2),
+                    'returned_amount' => number_format($returnedAmount, 2),
+                    'payment_status' => (float) $sale->balance > 0 ? 'Credit' : 'Paid',
+                    'balance' => number_format((float) $sale->balance, 2),
+                ];
+            });
+
+        $activeSaleProducts = SalesProduct::where('is_return', false)
+            ->whereHas('sale', function ($query) use ($startDate, $endDate, $applyPriceTypeFilter) {
+                $query->whereBetween('sale_date', [$startDate, $endDate]);
+                $applyPriceTypeFilter($query);
+            })
+            ->with('product:id,purchase_price')
+            ->get();
+
+        $salesTotal = (float) $activeSaleProducts->sum('net_amount');
+        $itemsSoldTotal = (float) $activeSaleProducts->sum('quantity');
+        $costTotal = (float) $activeSaleProducts->sum(function ($item) {
+            return (float) $item->quantity * (float) ($item->product->purchase_price ?? 0);
+        });
+        $shopExpensesTotal = (float) ShopExpense::whereBetween('expense_date', [$startDate, $endDate])->sum('amount');
+        $grossProfitTotal = $salesTotal - $costTotal;
+
+        $itemWiseSales = $applyPriceTypeFilter(DB::table('sales_products')
+            ->join('sales', 'sales_products.sale_id', '=', 'sales.id')
+            ->join('products', 'sales_products.product_id', '=', 'products.id')
+            ->where('sales_products.is_return', false)
+            ->whereBetween('sales.sale_date', [$startDate, $endDate])
+            ->selectRaw("products.id as product_id, COALESCE(NULLIF(products.product_search_code, ''), products.barcode, '') as product_code, products.name as product_name")
+            ->selectRaw('SUM(sales_products.quantity) as sold_qty')
+            ->selectRaw('SUM(sales_products.quantity * sales_products.price) as total_sales')
+            ->selectRaw('SUM(sales_products.quantity * COALESCE(products.purchase_price, 0)) as total_cost'))
+            ->groupBy('products.id', 'products.product_search_code', 'products.barcode', 'products.name')
+            ->orderBy('products.name')
+            ->get()
+            ->map(function ($item) {
+                $totalSales = (float) $item->total_sales;
+                $totalCost = (float) $item->total_cost;
+                $profit = $totalSales - $totalCost;
+
+                return [
+                    'product_id' => $item->product_id,
+                    'product_code' => $item->product_code,
+                    'product_name' => $item->product_name,
+                    'sold_qty' => (float) $item->sold_qty,
+                    'total_sales' => round($totalSales, 2),
+                    'total_cost' => round($totalCost, 2),
+                    'profit' => round($profit, 2),
+                    'profit_margin' => $totalSales != 0.0 ? round(($profit / $totalSales) * 100, 2) : 0,
+                ];
+            })
+            ->values();
+
+        $itemWiseTotals = [
+            'sold_qty' => (float) $itemWiseSales->sum('sold_qty'),
+            'total_sales' => round((float) $itemWiseSales->sum('total_sales'), 2),
+            'total_cost' => round((float) $itemWiseSales->sum('total_cost'), 2),
+            'profit' => round((float) $itemWiseSales->sum('profit'), 2),
+        ];
+        $itemWiseTotals['profit_margin'] = $itemWiseTotals['total_sales'] != 0.0
+            ? round(($itemWiseTotals['profit'] / $itemWiseTotals['total_sales']) * 100, 2)
+            : 0;
 
         // Product Sales Report
         $productSalesReport = Product::select('id', 'name', 'barcode')
             ->with([
-                'salesProducts.sale' => function($query) use ($startDate, $endDate) {
-                    $query->select('id', 'sale_date');
+                'salesProducts.sale' => function($query) use ($startDate, $endDate, $applyPriceTypeFilter) {
+                    $query->select('id', 'sale_date', 'price_type', 'type')
+                        ->whereBetween('sale_date', [$startDate, $endDate]);
+                    $applyPriceTypeFilter($query);
                 },
-                'salesProducts' => function($query) use ($startDate, $endDate) {
+                'salesProducts' => function($query) use ($startDate, $endDate, $applyPriceTypeFilter) {
                     $query->select('id', 'product_id', 'quantity', 'price', 'total', 'sale_id')
-                        ->whereHas('sale', function($q) use ($startDate, $endDate) {
+                        ->whereHas('sale', function($q) use ($startDate, $endDate, $applyPriceTypeFilter) {
                             $q->whereBetween('sale_date', [$startDate, $endDate]);
+                            $applyPriceTypeFilter($q);
                         });
                 },
                 'returnProducts.salesReturn' => function($query) use ($startDate, $endDate) {
                     $query->select('id', 'return_date', 'status');
                 },
-                'returnProducts' => function($query) use ($startDate, $endDate) {
+                'returnProducts' => function($query) use ($startDate, $endDate, $applyPriceTypeFilter) {
                     $query->select('id', 'product_id', 'quantity', 'price', 'total', 'sales_return_id')
-                        ->whereHas('salesReturn', function($q) use ($startDate, $endDate) {
+                        ->whereHas('salesReturn', function($q) use ($startDate, $endDate, $applyPriceTypeFilter) {
                             $q->whereBetween('return_date', [$startDate, $endDate])
-                              ->where('status', 1);
+                              ->where('status', 1)
+                              ->whereHas('sale', function($saleQuery) use ($applyPriceTypeFilter) {
+                                  $applyPriceTypeFilter($saleQuery);
+                              });
                         });
                 }
             ])
@@ -1152,12 +1293,117 @@ class ReportController extends Controller
             'incomeSummary' => $incomeSummary,
             'salesSummary' => $salesSummary,
             'productSalesReport' => $productSalesReport,
+            'itemWiseSales' => $itemWiseSales,
+            'itemWiseTotals' => $itemWiseTotals,
+            'salesDetails' => $salesDetails,
+            'shopExpensesTotal' => number_format($shopExpensesTotal, 2),
+            'netSalesAfterExpenses' => number_format($salesTotal - $shopExpensesTotal, 2),
+            'itemsSoldTotal' => number_format($itemsSoldTotal, 2),
+            'costTotal' => number_format($costTotal, 2),
+            'profitTotal' => number_format($grossProfitTotal, 2),
+            'netProfitTotal' => number_format($grossProfitTotal - $shopExpensesTotal, 2),
             'totalIncome' => number_format($totalIncome, 2),
             'totalSalesCount' => $totalSalesCount,
             'startDate' => $startDate,
             'endDate' => $endDate,
+            'priceTypeFilter' => $priceTypeFilter,
             'currencySymbol' => $currencySymbol,
         ]);
+    }
+
+    /**
+     * Export the filtered sales report, including every matching invoice.
+     */
+    public function exportSalesReportPdf(Request $request)
+    {
+        $startDate = $request->input('start_date', Carbon::now()->startOfMonth()->format('Y-m-d'));
+        $endDate = $request->input('end_date', Carbon::now()->format('Y-m-d'));
+        $validated = $request->validate([
+            'price_type' => 'nullable|in:all,purchase,wholesale,retail',
+        ]);
+        $priceTypeFilter = $validated['price_type'] ?? 'all';
+        $currency = CompanyInformation::first()?->currency ?? 'Rs.';
+
+        $applyPriceTypeFilter = function ($query) use ($priceTypeFilter) {
+            if ($priceTypeFilter === 'purchase') {
+                return $query->where('sales.price_type', 'purchase');
+            }
+
+            if ($priceTypeFilter === 'wholesale') {
+                return $query->where(function ($query) {
+                    $query->where('sales.price_type', 'wholesale')
+                        ->orWhere(function ($query) {
+                            $query->whereNull('sales.price_type')->where('sales.type', 2);
+                        });
+                });
+            }
+
+            if ($priceTypeFilter === 'retail') {
+                return $query->where(function ($query) {
+                    $query->where('sales.price_type', 'retail')
+                        ->orWhere(function ($query) {
+                            $query->whereNull('sales.price_type')->where('sales.type', 1);
+                        });
+                });
+            }
+
+            return $query;
+        };
+
+        $sales = $applyPriceTypeFilter(Sale::with([
+                'customer:id,name',
+                'products:id,sale_id,product_id,quantity,net_amount,is_return',
+                'products.product:id,purchase_price',
+            ]))
+            ->whereBetween('sale_date', [$startDate, $endDate])
+            ->orderByDesc('sale_date')
+            ->orderByDesc('id')
+            ->get()
+            ->map(function ($sale) {
+                $activeProducts = $sale->products->where('is_return', false);
+                $itemsSold = (float) $activeProducts->sum('quantity');
+                $cost = (float) $activeProducts->sum(function ($item) {
+                    return (float) $item->quantity * (float) ($item->product->purchase_price ?? 0);
+                });
+                $revenue = (float) $activeProducts->sum('net_amount');
+
+                return [
+                    'invoice_no' => $sale->invoice_no,
+                    'sale_date' => optional($sale->sale_date)->format('Y-m-d'),
+                    'customer' => $sale->customer?->name ?: 'Walk-in Customer',
+                    'price_type' => ucfirst($sale->price_type ?: ($sale->type == 2 ? 'wholesale' : 'retail')) . ' Price',
+                    'items_sold_value' => $itemsSold,
+                    'items_sold' => number_format($itemsSold, 2),
+                    'subtotal' => number_format((float) $sale->total_amount, 2),
+                    'discount' => number_format((float) $sale->discount, 2),
+                    'sales_value' => $revenue,
+                    'sales' => number_format($revenue, 2),
+                    'cost_value' => $cost,
+                    'cost' => number_format($cost, 2),
+                    'profit' => number_format($revenue - $cost, 2),
+                    'payment_status' => (float) $sale->balance > 0 ? 'Credit' : 'Paid',
+                ];
+            });
+
+        $salesTotal = (float) $sales->sum('sales_value');
+        $costTotal = (float) $sales->sum('cost_value');
+        $shopExpensesTotal = (float) ShopExpense::whereBetween('expense_date', [$startDate, $endDate])->sum('amount');
+
+        $pdf = Pdf::loadView('reports.Components.sales-report-pdf', [
+            'sales' => $sales,
+            'startDate' => $startDate,
+            'endDate' => $endDate,
+            'priceTypeFilter' => $priceTypeFilter,
+            'currency' => $currency,
+            'itemsSoldTotal' => number_format($sales->sum('items_sold_value'), 2),
+            'costTotal' => number_format($costTotal, 2),
+            'profitTotal' => number_format($salesTotal - $costTotal, 2),
+            'shopExpensesTotal' => number_format($shopExpensesTotal, 2),
+            'netSalesAfterExpenses' => number_format($salesTotal - $shopExpensesTotal, 2),
+            'netProfitTotal' => number_format($salesTotal - $costTotal - $shopExpensesTotal, 2),
+        ])->setPaper('a4', 'landscape');
+
+        return $pdf->download('sales-report-' . $startDate . '-to-' . $endDate . '.pdf');
     }
 
     /**
@@ -1248,7 +1494,7 @@ class ReportController extends Controller
         $currency = $currencySymbol?->currency ?? 'Rs.';
 
         // Get products with sales and movement data
-        $products = Product::select('id', 'name', 'barcode', 'shop_quantity', 'store_quantity_in_purchase_unit', 'retail_price', 'wholesale_price', 'sales_unit_id')
+        $products = Product::select('id', 'name', 'barcode', 'shop_quantity', 'retail_price', 'wholesale_price', 'sales_unit_id')
             ->with([
                 'salesProducts' => function($query) use ($startDate, $endDate) {
                     $query->select('id', 'product_id', 'quantity', 'price', 'total', 'sale_id')
@@ -1342,7 +1588,7 @@ class ReportController extends Controller
         $classificationFilter = $request->input('classification', null);
 
         // Rebuild the products collection (same logic as the page)
-        $products = Product::select('id', 'name', 'barcode', 'shop_quantity', 'store_quantity_in_purchase_unit', 'retail_price', 'wholesale_price')
+        $products = Product::select('id', 'name', 'barcode', 'shop_quantity', 'retail_price', 'wholesale_price')
             ->with([
                 'salesProducts' => function($query) use ($startDate, $endDate) {
                     $query->select('id', 'product_id', 'quantity', 'price', 'total', 'sale_id')
@@ -1359,7 +1605,7 @@ class ReportController extends Controller
             ->map(function ($product) {
                 $totalSalesQty = $product->salesProducts->sum('quantity');
                 $totalSalesAmount = $product->salesProducts->sum('total');
-                $totalStock = $product->shop_quantity + $product->store_quantity_in_purchase_unit;
+                $totalStock = $product->shop_quantity;
 
                 $daysDiff = max(1, Carbon::parse(request()->input('start_date', Carbon::now()->startOfMonth()->format('Y-m-d')))
                     ->diffInDays(Carbon::parse(request()->input('end_date', Carbon::now()->format('Y-m-d')))));
@@ -1432,7 +1678,7 @@ class ReportController extends Controller
         $classificationFilter = $request->input('classification', null);
 
         // Rebuild products same as page
-        $products = Product::select('id', 'name', 'barcode', 'shop_quantity', 'store_quantity_in_purchase_unit', 'retail_price', 'wholesale_price')
+        $products = Product::select('id', 'name', 'barcode', 'shop_quantity', 'retail_price', 'wholesale_price')
             ->with([
                 'salesProducts' => function($query) use ($startDate, $endDate) {
                     $query->select('id', 'product_id', 'quantity', 'price', 'total', 'sale_id')
@@ -1445,7 +1691,7 @@ class ReportController extends Controller
             ->map(function ($product) {
                 $totalSalesQty = $product->salesProducts->sum('quantity');
                 $totalSalesAmount = $product->salesProducts->sum('total');
-                $totalStock = $product->shop_quantity + $product->store_quantity_in_purchase_unit;
+                $totalStock = $product->shop_quantity;
 
                 $daysDiff = max(1, Carbon::parse(request()->input('start_date', Carbon::now()->startOfMonth()->format('Y-m-d')))
                     ->diffInDays(Carbon::parse(request()->input('end_date', Carbon::now()->format('Y-m-d')))));
@@ -1519,40 +1765,170 @@ class ReportController extends Controller
      *
      * @return \Inertia\Response
      */
-    public function stockReport()
+    public function stockReport(Request $request)
     {
-        $productsStock = Product::with(['salesUnit'])
-            ->select(
-                'id',
-                'name',
-                'shop_quantity',
-                'sales_unit_id'
-            )
-            ->orderBy('name')
-            ->paginate(10)
+        $filters = $this->validatedStockReportFilters($request);
+        $query = $this->stockReportQuery($filters);
+        $productsStock = (clone $query)
+            ->orderBy('products.name')
+            ->paginate(15)
             ->withQueryString();
+        $productsStock->getCollection()->transform(
+            fn ($product) => $this->formatStockReportProduct($product)
+        );
 
-        // Transform the paginated collection
-        $productsStock->getCollection()->transform(function ($item) {
-            $shopUnit = $item->salesUnit ? $item->salesUnit->name : '';
-
-            return [
-                'id' => $item->id,
-                'name' => $item->name,
-                'shop_quantity' => $item->shop_quantity,
-                'shop_qty_display' => $item->shop_quantity . ' ' . $shopUnit,
-                'sales_unit' => $item->salesUnit,
-            ];
-        });
-
-        $currencySymbol = CompanyInformation::first();
-        $currency = "LKR";
+        $summary = $this->stockReportQuery($filters, true)->first();
+        $totalSales = (float) $summary->total_item_sales;
+        $totalProfit = (float) $summary->total_net_profit;
 
         return Inertia::render('Reports/StockReport', [
             'productsStock' => $productsStock,
-            'currencySymbol' => $currencySymbol,
-            'currency' => $currency,
+            'totals' => [
+                'stock_quantity' => (float) $summary->stock_quantity,
+                'stock_valuation' => (float) $summary->stock_valuation,
+                'expected_retail_value' => (float) $summary->expected_retail_value,
+                'total_sold_quantity' => (float) $summary->total_sold_quantity,
+                'total_item_sales' => $totalSales,
+                'total_cogs' => (float) $summary->total_cogs,
+                'total_net_profit' => $totalProfit,
+                'profit_margin' => $totalSales > 0 ? ($totalProfit / $totalSales) * 100 : 0,
+            ],
+            'categories' => Category::query()
+                ->orderBy('name')
+                ->get(['id', 'name'])
+                ->map(fn ($category) => ['id' => $category->id, 'name' => $category->name])
+                ->values(),
+            'brands' => Brand::query()
+                ->orderBy('name')
+                ->get(['id', 'name'])
+                ->map(fn ($brand) => ['id' => $brand->id, 'name' => $brand->name])
+                ->values(),
+            'filters' => $filters,
+            'currency' => 'LKR',
         ]);
+    }
+
+    private function validatedStockReportFilters(Request $request): array
+    {
+        return $request->validate([
+            'start_date' => ['nullable', 'date_format:Y-m-d'],
+            'end_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            'category_id' => ['nullable', 'integer', 'exists:categories,id'],
+            'brand_id' => ['nullable', 'integer', 'exists:brands,id'],
+            'stock_status' => ['nullable', 'in:in_stock,low_stock,out_of_stock'],
+            'search' => ['nullable', 'string', 'max:100'],
+        ]);
+    }
+
+    private function stockReportQuery(array $filters, bool $summary = false)
+    {
+        // Sales has no completion-status column; posted invoice lines exclude lines marked as returns.
+        $sales = DB::table('sales_products as stock_sales_items')
+            ->join('sales as stock_sales', 'stock_sales.id', '=', 'stock_sales_items.sale_id')
+            ->where('stock_sales_items.is_return', false)
+            ->when($filters['start_date'] ?? null, function ($query, $startDate) {
+                $query->where('stock_sales.sale_date', '>=', $startDate);
+            })
+            ->when($filters['end_date'] ?? null, function ($query, $endDate) {
+                $query->where('stock_sales.sale_date', '<=', $endDate);
+            })
+            ->select('stock_sales_items.product_id')
+            ->selectRaw('SUM(stock_sales_items.quantity) AS total_sold_quantity')
+            ->selectRaw('SUM(stock_sales_items.net_amount) AS total_item_sales_revenue')
+            ->groupBy('stock_sales_items.product_id');
+
+        $query = Product::query()
+            ->leftJoinSub($sales, 'stock_sales_summary', function ($join) {
+                $join->on('stock_sales_summary.product_id', '=', 'products.id');
+            })
+            ->leftJoin('categories as stock_categories', 'stock_categories.id', '=', 'products.category_id')
+            ->leftJoin('brands as stock_brands', 'stock_brands.id', '=', 'products.brand_id')
+            ->leftJoin('discounts as stock_discounts', 'stock_discounts.id', '=', 'products.discount_id')
+            ->when($filters['category_id'] ?? null, function ($builder, $categoryId) {
+                $builder->where('products.category_id', $categoryId);
+            })
+            ->when($filters['brand_id'] ?? null, function ($builder, $brandId) {
+                $builder->where('products.brand_id', $brandId);
+            })
+            ->when($filters['search'] ?? null, function ($builder, $search) {
+                $builder->where(function ($searchQuery) use ($search) {
+                    $searchQuery->where('products.name', 'like', '%' . $search . '%')
+                        ->orWhere('products.barcode', 'like', '%' . $search . '%')
+                        ->orWhere('products.product_search_code', 'like', '%' . $search . '%');
+                });
+            })
+            ->when(($filters['stock_status'] ?? null) === 'in_stock', function ($builder) {
+                $builder->whereColumn('products.shop_quantity', '>', 'products.shop_low_stock_margin');
+            })
+            ->when(($filters['stock_status'] ?? null) === 'low_stock', function ($builder) {
+                $builder->where('products.shop_quantity', '>', 0)
+                    ->whereColumn('products.shop_quantity', '<=', 'products.shop_low_stock_margin');
+            })
+            ->when(($filters['stock_status'] ?? null) === 'out_of_stock', function ($builder) {
+                $builder->where('products.shop_quantity', '<=', 0);
+            });
+
+        if ($summary) {
+            return $query->selectRaw('COALESCE(SUM(products.shop_quantity), 0) AS stock_quantity')
+                ->selectRaw('COALESCE(SUM(products.shop_quantity * COALESCE(products.purchase_price, 0)), 0) AS stock_valuation')
+                ->selectRaw('COALESCE(SUM(products.shop_quantity * COALESCE(products.retail_price, 0)), 0) AS expected_retail_value')
+                ->selectRaw('COALESCE(SUM(COALESCE(stock_sales_summary.total_sold_quantity, 0)), 0) AS total_sold_quantity')
+                ->selectRaw('COALESCE(SUM(COALESCE(stock_sales_summary.total_item_sales_revenue, 0)), 0) AS total_item_sales')
+                ->selectRaw('COALESCE(SUM(COALESCE(stock_sales_summary.total_sold_quantity, 0) * COALESCE(products.purchase_price, 0)), 0) AS total_cogs')
+                ->selectRaw('COALESCE(SUM(COALESCE(stock_sales_summary.total_item_sales_revenue, 0) - (COALESCE(stock_sales_summary.total_sold_quantity, 0) * COALESCE(products.purchase_price, 0))), 0) AS total_net_profit');
+        }
+
+        return $query->select('products.*')
+            ->addSelect('stock_categories.name as category_name')
+            ->addSelect('stock_brands.name as brand_name')
+            ->addSelect('stock_discounts.type as discount_type')
+            ->addSelect('stock_discounts.value as discount_value')
+            ->selectRaw('COALESCE(stock_sales_summary.total_sold_quantity, 0) AS total_sold_quantity')
+            ->selectRaw('COALESCE(stock_sales_summary.total_item_sales_revenue, 0) AS total_item_sales_revenue')
+            ->selectRaw('(products.shop_quantity * COALESCE(products.purchase_price, 0)) AS total_product_cost')
+            ->selectRaw('(products.shop_quantity * COALESCE(products.retail_price, 0)) AS total_expected_retail_value')
+            ->selectRaw('(COALESCE(stock_sales_summary.total_sold_quantity, 0) * COALESCE(products.purchase_price, 0)) AS total_cogs')
+            ->selectRaw('(COALESCE(stock_sales_summary.total_item_sales_revenue, 0) - (COALESCE(stock_sales_summary.total_sold_quantity, 0) * COALESCE(products.purchase_price, 0))) AS total_profit');
+    }
+
+    private function formatStockReportProduct($product): array
+    {
+        $discountValue = $product->discount_value;
+        $discountDisplay = $discountValue === null
+            ? 'None'
+            : ((int) $product->discount_type === 0
+                ? number_format((float) $discountValue, 2) . '%'
+                : 'LKR ' . number_format((float) $discountValue, 2));
+        $quantity = (float) $product->shop_quantity;
+        $lowStockMargin = (float) $product->shop_low_stock_margin;
+
+        if ($quantity <= 0) {
+            $stockStatus = 'Out of Stock';
+        } elseif ($quantity <= $lowStockMargin) {
+            $stockStatus = 'Low Stock';
+        } else {
+            $stockStatus = 'In Stock';
+        }
+
+        return [
+            'id' => $product->id,
+            'name' => $product->name,
+            'sku' => $product->product_search_code ?: ($product->barcode ?: '—'),
+            'category_name' => $product->category_name ?: '—',
+            'brand_name' => $product->brand_name ?: '—',
+            'shop_quantity' => $quantity,
+            'purchase_price' => (float) ($product->purchase_price ?? 0),
+            'retail_price' => (float) ($product->retail_price ?? 0),
+            'wholesale_price' => (float) ($product->wholesale_price ?? 0),
+            'discount_display' => $discountDisplay,
+            'total_product_cost' => (float) $product->total_product_cost,
+            'total_expected_retail_value' => (float) $product->total_expected_retail_value,
+            'total_sold_quantity' => (float) $product->total_sold_quantity,
+            'total_item_sales_revenue' => (float) $product->total_item_sales_revenue,
+            'total_cogs' => (float) $product->total_cogs,
+            'total_profit' => (float) $product->total_profit,
+            'stock_status' => $stockStatus,
+        ];
     }
 
     /**
@@ -1741,8 +2117,8 @@ class ReportController extends Controller
 
         $paymentTypes = ['Cash', 'Card', 'Credit'];
 
-        // Fetch paginated income records with sale information
-        $salesIncomeList = Income::with('sale')
+        // Fetch paginated income records with sale and discount information
+        $salesIncomeList = Income::with('sale.products')
             ->whereBetween('income_date', [$startDate, $endDate])
             ->orderBy('income_date', 'desc')
             ->orderBy('id', 'desc')
@@ -1759,6 +2135,7 @@ class ReportController extends Controller
                 'invoice_no' => $item->sale?->invoice_no ?? 'N/A',
                 'income_date' => $item->income_date,
                 'amount' => number_format($item->amount ?? 0, 2),
+                'discount' => number_format($this->getSalesIncomeDiscount($item, $isReturn), 2),
                 'type' => $type,
                 'is_return' => $isReturn,
                 'payment_type' => $item->payment_type,
@@ -1791,6 +2168,19 @@ class ReportController extends Controller
             'currencySymbol' => $currencySymbol,
             'currency' => $currency,
         ]);
+    }
+
+    private function getSalesIncomeDiscount($income, $isReturn)
+    {
+        if ($isReturn || !$income->sale) {
+            return 0;
+        }
+
+        $productDiscount = $income->sale->products
+            ->where('is_return', false)
+            ->sum('product_discount_amount');
+
+        return (float) $income->sale->discount + (float) $productDiscount;
     }
 
     /**
@@ -2332,10 +2722,9 @@ class ReportController extends Controller
     {
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
-        $filterType = $request->input('filter', 'both');
 
         $query = Product::select(
-                'id', 'name', 'barcode', 'shop_quantity', 'shop_low_stock_margin', 'store_quantity_in_purchase_unit', 'store_low_stock_margin', 'updated_at'
+                'id', 'name', 'barcode', 'shop_quantity', 'shop_low_stock_margin', 'updated_at'
             );
 
         if ($startDate && $endDate) {
@@ -2348,16 +2737,7 @@ class ReportController extends Controller
             }
         }
 
-        if ($filterType === 'shop') {
-            $query->whereColumn('shop_quantity', '<=', 'shop_low_stock_margin');
-        } elseif ($filterType === 'store') {
-            $query->whereColumn('store_quantity_in_purchase_unit', '<=', 'store_low_stock_margin');
-        } else {
-            $query->where(function($q) {
-                $q->whereColumn('shop_quantity', '<=', 'shop_low_stock_margin')
-                  ->orWhereColumn('store_quantity_in_purchase_unit', '<=', 'store_low_stock_margin');
-            });
-        }
+        $query->whereColumn('shop_quantity', '<=', 'shop_low_stock_margin');
 
         $products = $query->orderBy('name')->get();
 
@@ -2368,7 +2748,7 @@ class ReportController extends Controller
             'Content-Disposition' => "attachment; filename=\"$filename\"",
         ];
 
-        $columns = ['ID','Name','Barcode','Shop Qty','Shop Margin','Shop Status','Store Qty','Store Margin','Store Status'];
+        $columns = ['ID','Name','Barcode','Shop Qty','Shop Margin','Shop Status'];
 
         $callback = function() use ($products, $columns) {
             $file = fopen('php://output', 'w');
@@ -2376,7 +2756,6 @@ class ReportController extends Controller
 
             foreach ($products as $p) {
                 $shopStatus = $p->shop_quantity <= $p->shop_low_stock_margin ? 'Low' : 'OK';
-                $storeStatus = $p->store_quantity_in_purchase_unit <= $p->store_low_stock_margin ? 'Low' : 'OK';
                 fputcsv($file, [
                     $p->id,
                     $p->name,
@@ -2384,9 +2763,6 @@ class ReportController extends Controller
                     $p->shop_quantity,
                     $p->shop_low_stock_margin,
                     $shopStatus,
-                    $p->store_quantity_in_purchase_unit,
-                    $p->store_low_stock_margin,
-                    $storeStatus,
                 ]);
             }
 
@@ -2403,10 +2779,9 @@ class ReportController extends Controller
     {
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
-        $filterType = $request->input('filter', 'both');
 
         $query = Product::select(
-                'id', 'name', 'barcode', 'shop_quantity', 'shop_low_stock_margin', 'store_quantity_in_purchase_unit', 'store_low_stock_margin', 'updated_at'
+                'id', 'name', 'barcode', 'shop_quantity', 'shop_low_stock_margin', 'updated_at'
             );
 
         if ($startDate && $endDate) {
@@ -2419,16 +2794,7 @@ class ReportController extends Controller
             }
         }
 
-        if ($filterType === 'shop') {
-            $query->whereColumn('shop_quantity', '<=', 'shop_low_stock_margin');
-        } elseif ($filterType === 'store') {
-            $query->whereColumn('store_quantity_in_purchase_unit', '<=', 'store_low_stock_margin');
-        } else {
-            $query->where(function($q) {
-                $q->whereColumn('shop_quantity', '<=', 'shop_low_stock_margin')
-                  ->orWhereColumn('store_quantity_in_purchase_unit', '<=', 'store_low_stock_margin');
-            });
-        }
+        $query->whereColumn('shop_quantity', '<=', 'shop_low_stock_margin');
 
         $products = $query->orderBy('name')->get()->map(function ($item) {
             return [
@@ -2437,10 +2803,7 @@ class ReportController extends Controller
                 'barcode' => $item->barcode,
                 'shop_quantity' => $item->shop_quantity,
                 'shop_low_stock_margin' => $item->shop_low_stock_margin,
-                'store_quantity' => $item->store_quantity_in_purchase_unit,
-                'store_low_stock_margin' => $item->store_low_stock_margin,
                 'shop_status' => $item->shop_quantity <= $item->shop_low_stock_margin ? 'Low' : 'OK',
-                'store_status' => $item->store_quantity_in_purchase_unit <= $item->store_low_stock_margin ? 'Low' : 'OK',
             ];
         });
 
@@ -2591,150 +2954,6 @@ class ReportController extends Controller
                 'endDate' => $endDate
             ]);
             return $pdf->download('low-stock-shop-report-' . date('Y-m-d') . '.pdf');
-        }
-
-        return back()->with('error', 'PDF export not available. Install barryvdh/laravel-dompdf package.');
-    }
-
-    // ==================== STORE LOW STOCK REPORT ====================
-
-    public function lowStockStoreReport(Request $request)
-    {
-        $startDate = $request->input('start_date');
-        $endDate = $request->input('end_date');
-
-        $query = Product::with(['salesUnit'])->select(
-                'id', 'name', 'barcode', 'store_quantity_in_purchase_unit', 'store_low_stock_margin', 'sales_unit_id', 'updated_at'
-            );
-
-        if ($startDate && $endDate) {
-            try {
-                $s = Carbon::parse($startDate)->startOfDay();
-                $e = Carbon::parse($endDate)->endOfDay();
-                $query->whereBetween('updated_at', [$s, $e]);
-            } catch (\Exception $ex) {
-                // ignore invalid dates
-            }
-        }
-
-        $query->whereColumn('store_quantity_in_purchase_unit', '<=', 'store_low_stock_margin');
-
-        $products = $query->orderBy('name')->get()->map(function ($item) {
-            return [
-                'id' => $item->id,
-                'name' => $item->name,
-                'barcode' => $item->barcode,
-                'store_quantity' => (int) $item->store_quantity_in_purchase_unit,
-                'store_low_stock_margin' => (int) $item->store_low_stock_margin,
-                'sales_unit' => $item->salesUnit ? $item->salesUnit->name : 'N/A',
-                'symbol' => $item->salesUnit ? $item->salesUnit->symbol : 'N/A',
-                'status' => $item->store_quantity_in_purchase_unit <= $item->store_low_stock_margin ? 'Low' : 'OK',
-            ];
-        });
-
-        $currencySymbol = CompanyInformation::first();
-
-        return Inertia::render('Reports/LowStockStoreReport', [
-            'products' => $products,
-            'startDate' => $startDate,
-            'endDate' => $endDate,
-            'currencySymbol' => $currencySymbol,
-        ]);
-    }
-
-    public function exportLowStockStoreCsv(Request $request)
-    {
-        $startDate = $request->input('start_date');
-        $endDate = $request->input('end_date');
-
-        $query = Product::select(
-                'id', 'name', 'barcode', 'store_quantity_in_purchase_unit', 'store_low_stock_margin', 'updated_at'
-            );
-
-        if ($startDate && $endDate) {
-            try {
-                $s = Carbon::parse($startDate)->startOfDay();
-                $e = Carbon::parse($endDate)->endOfDay();
-                $query->whereBetween('updated_at', [$s, $e]);
-            } catch (\Exception $ex) {
-                // ignore invalid dates
-            }
-        }
-
-        $query->whereColumn('store_quantity_in_purchase_unit', '<=', 'store_low_stock_margin');
-        $products = $query->orderBy('name')->get();
-
-        $filename = 'low-stock-store-report-' . date('Y-m-d') . '.csv';
-
-        $headers = [
-            'Content-Type' => 'text/csv',
-            'Content-Disposition' => "attachment; filename=\"$filename\"",
-        ];
-
-        $columns = ['ID','Name','Barcode','Store Qty','Store Margin','Status'];
-
-        $callback = function() use ($products, $columns) {
-            $file = fopen('php://output', 'w');
-            fputcsv($file, $columns);
-
-            foreach ($products as $p) {
-                $status = $p->store_quantity_in_purchase_unit <= $p->store_low_stock_margin ? 'Low' : 'OK';
-                fputcsv($file, [
-                    $p->id,
-                    $p->name,
-                    $p->barcode,
-                    $p->store_quantity_in_purchase_unit,
-                    $p->store_low_stock_margin,
-                    $status,
-                ]);
-            }
-
-            fclose($file);
-        };
-
-        return response()->stream($callback, 200, $headers);
-    }
-
-    public function exportLowStockStorePdf(Request $request)
-    {
-        $startDate = $request->input('start_date');
-        $endDate = $request->input('end_date');
-
-        $query = Product::with(['salesUnit'])->select(
-                'id', 'name', 'barcode', 'store_quantity_in_purchase_unit', 'store_low_stock_margin', 'sales_unit_id', 'updated_at'
-            );
-
-        if ($startDate && $endDate) {
-            try {
-                $s = Carbon::parse($startDate)->startOfDay();
-                $e = Carbon::parse($endDate)->endOfDay();
-                $query->whereBetween('updated_at', [$s, $e]);
-            } catch (\Exception $ex) {
-                // ignore invalid dates
-            }
-        }
-
-        $query->whereColumn('store_quantity_in_purchase_unit', '<=', 'store_low_stock_margin');
-        $products = $query->orderBy('name')->get()->map(function ($item) {
-            return [
-                'id' => $item->id,
-                'name' => $item->name,
-                'barcode' => $item->barcode,
-                'store_quantity' => $item->store_quantity_in_purchase_unit,
-                'store_low_stock_margin' => $item->store_low_stock_margin,
-                'sales_unit' => $item->salesUnit ? $item->salesUnit->name : 'N/A',
-                'symbol' => $item->salesUnit ? $item->salesUnit->symbol : 'N/A',
-                'status' => $item->store_quantity_in_purchase_unit <= $item->store_low_stock_margin ? 'Low' : 'OK',
-            ];
-        });
-
-        if (class_exists(\Barryvdh\DomPDF\Facade\Pdf::class)) {
-            $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView('reports.Components.low-stock-store-pdf', [
-                'products' => $products,
-                'startDate' => $startDate,
-                'endDate' => $endDate
-            ]);
-            return $pdf->download('low-stock-store-report-' . date('Y-m-d') . '.pdf');
         }
 
         return back()->with('error', 'PDF export not available. Install barryvdh/laravel-dompdf package.');
