@@ -2,60 +2,87 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+	--bg-app: #F4F6F8;
+	--bg-surface: #FFFFFF;
+	--bg-subtle: #EEF2F6;
+	--brand-primary: #1B365D;
+	--brand-primary-hover: #142846;
+	--brand-accent: #E85D04;
+	--brand-accent-hover: #C94F03;
+	--text-primary: #16212C;
+	--text-secondary: #475569;
+	--text-muted: #64748B;
+	--border-subtle: #CBD5E1;
+	--status-success: #16A34A;
+	--status-warning: #D97706;
+	--status-danger: #DC2626;
+}
+
+html.dark {
+	--bg-app: #0C1A2E;
+	--bg-surface: #142846;
+	--bg-subtle: #1B365D;
+	--text-primary: #F4F6F8;
+	--text-secondary: #CBD5E1;
+	--text-muted: #A8B6C7;
+	--border-subtle: #475569;
+}
+
 @layer base {
-	html.dark body {
-		background-color: #0f172a;
-		color: #e5e7eb;
+	body {
+		background-color: var(--bg-app);
+		color: var(--text-primary);
 	}
 }
 
 @layer utilities {
 	.dark .bg-white {
-		background-color: #111827 !important;
+		background-color: var(--bg-surface) !important;
 	}
 
 	.dark .bg-gray-50 {
-		background-color: #1f2937 !important;
+		background-color: var(--bg-app) !important;
 	}
 
 	.dark .bg-gray-100 {
-		background-color: #374151 !important;
+		background-color: var(--bg-subtle) !important;
 	}
 
 	.dark .text-gray-900 {
-		color: #f9fafb !important;
+		color: var(--text-primary) !important;
 	}
 
 	.dark .text-gray-800 {
-		color: #e5e7eb !important;
+		color: var(--text-primary) !important;
 	}
 
 	.dark .text-gray-700 {
-		color: #d1d5db !important;
+		color: var(--text-secondary) !important;
 	}
 
 	.dark .text-gray-600,
 	.dark .text-gray-500 {
-		color: #9ca3af !important;
+		color: var(--text-muted) !important;
 	}
 
 	.dark .border-gray-100,
 	.dark .border-gray-200,
 	.dark .border-gray-300 {
-		border-color: #374151 !important;
+		border-color: var(--border-subtle) !important;
 	}
 
 	.dark .hover\:bg-gray-50:hover,
 	.dark .hover\:bg-gray-100:hover {
-		background-color: #374151 !important;
+		background-color: var(--bg-subtle) !important;
 	}
 
 	.dark .hover\:text-gray-900:hover {
-		color: #f9fafb !important;
+		color: var(--text-primary) !important;
 	}
 
 	.dark .hover\:border-gray-300:hover {
-		border-color: #4b5563 !important;
+		border-color: var(--border-subtle) !important;
 	}
 
 	.dark .shadow-sm,
@@ -63,5 +90,29 @@
 	.dark .shadow-lg,
 	.dark .shadow-xl {
 		--tw-shadow-color: rgba(0, 0, 0, 0.45);
+	}
+}
+
+@layer components {
+	.pos-checkout-button {
+		background-color: var(--brand-accent);
+		color: #FFFFFF;
+	}
+
+	.pos-checkout-button:hover:not(:disabled) {
+		background-color: var(--brand-accent-hover);
+	}
+
+	.pos-checkout-button:disabled {
+		background-color: var(--border-subtle);
+		color: var(--text-muted);
+	}
+
+	@media print {
+		html,
+		body {
+			background: #FFFFFF !important;
+			color: #000000 !important;
+		}
 	}
 }

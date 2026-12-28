@@ -16,7 +16,7 @@
         @vite(['resources/js/app.js', "resources/js/Pages/{$page['component']}.vue"])
         @inertiaHead
     </head>
-    <body class="min-h-screen bg-gray-50 font-sans antialiased text-gray-900 dark:bg-gray-950 dark:text-gray-100">
+    <body class="min-h-screen bg-app font-sans antialiased text-ink-primary">
         @inertia
     </body>
 </html>

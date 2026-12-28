@@ -50,6 +50,7 @@
             <tr class="border-b-2 border-blue-600">
               <th class="px-4 py-3 text-blue-600 font-semibold text-sm">{{ $t('fields.number') }}</th>
               <th class="px-4 py-3 text-blue-600 font-semibold text-sm">{{ $t('fields.name') }}</th>
+              <th class="px-4 py-3 text-blue-600 font-semibold text-sm">{{ $t('fields.code') }}</th>
               <th class="px-4 py-3 text-blue-600 font-semibold text-sm">{{ $t('fields.name') }}</th>
               <th class="px-4 py-3 text-blue-600 font-semibold text-sm text-center">
                 {{ $t('fields.status') }}
@@ -77,6 +78,10 @@
               <!-- Category Name -->
               <td class="px-4 py-4">
                 <div class="font-semibold text-gray-900">{{ category.name }}</div>
+              </td>
+              <!-- Category Code -->
+              <td class="px-4 py-4">
+                <div class="text-sm text-gray-700">{{ category.category_code || '-' }}</div>
               </td>
               <!-- Parent Category -->
               <td class="px-4 py-4">
@@ -118,12 +123,24 @@
                   >
                     {{ $t('common.edit') }}
                   </button>
+                  <button
+                    @click="openDeleteModal(category)"
+                    :disabled="category.status == 2"
+                    :class="[
+                      'px-4 py-2 text-xs font-medium rounded-[5px] transition-all duration-300',
+                      category.status == 2
+                        ? 'bg-gray-400 text-gray-200 cursor-not-allowed opacity-50'
+                        : 'text-white bg-red-600 hover:bg-red-700 hover:shadow-lg hover:scale-105',
+                    ]"
+                  >
+                    {{ $t('common.delete') }}
+                  </button>
                 </div>
               </td>
             </tr>
             <!-- Empty State Message -->
             <tr v-if="!categories.data || categories.data.length === 0">
-              <td colspan="5" class="px-6 py-8 text-center text-gray-500 font-medium">
+              <td colspan="6" class="px-6 py-8 text-center text-gray-500 font-medium">
                 {{ $t('categories.no_categories') }}
               </td>
             </tr>
@@ -166,6 +183,13 @@
       :categories="categories.data"
       v-if="selectedCategory"
     />
+
+    <!-- Delete Modal -->
+    <CategoryDeleteModal
+      v-model:open="isDeleteModalOpen"
+      :category="selectedCategoryForDelete"
+      v-if="selectedCategoryForDelete"
+    />
   </AppLayout>
 </template>
 
@@ -183,6 +207,7 @@ import { useI18n } from "vue-i18n";
 
 import CategoryCreateModal from "./Components/CategoryCreateModal.vue";
 import CategoryEditModal from "./Components/CategoryEditModal.vue";
+import CategoryDeleteModal from "./Components/CategoryDeleteModal.vue";
 
 useI18n();
 
@@ -209,7 +234,9 @@ const props = defineProps({
  */
 const isCreateModalOpen = ref(false);
 const isEditModalOpen = ref(false);
+const isDeleteModalOpen = ref(false);
 const selectedCategory = ref(null);
+const selectedCategoryForDelete = ref(null);
 const search = ref(props.filters?.search || "");
 let searchDebounceTimer = null;
 
@@ -254,5 +281,18 @@ const openCreateModal = () => {
 const openEditModal = (category) => {
   selectedCategory.value = category;
   isEditModalOpen.value = true;
+};
+
+/**
+ * Open Delete Category Modal
+ *
+ * @param {Object} category - Category object to delete
+ */
+const openDeleteModal = (category) => {
+  if (!category || !category.id || category.status == 2) {
+    return;
+  }
+  selectedCategoryForDelete.value = category;
+  isDeleteModalOpen.value = true;
 };
 </script>

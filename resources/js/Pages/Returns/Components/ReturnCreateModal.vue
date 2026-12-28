@@ -130,6 +130,12 @@
                       <div class="text-xs text-gray-500">
                         {{ product.product_barcode }}
                       </div>
+                      <div
+                        v-if="!product.is_returnable"
+                        class="text-xs text-amber-600"
+                      >
+                        Not eligible for product return
+                      </div>
                     </td>
                     <td class="px-3 py-2">
                       <div class="font-medium text-gray-800">{{ product.sale_no }}</div>
@@ -159,18 +165,33 @@
                     </td>
                     <td class="px-3 py-2 text-center">
                       <button
-                        v-if="!isSelected(product.id)"
+                        v-if="!isSelected(product.id) && (product.is_returnable || returnType === 2)"
                         @click="openReturnQtyModal(product)"
                         class="px-3 py-1 bg-blue-600 text-white text-xs rounded-lg hover:bg-blue-700 transition"
                       >
                         + Add
                       </button>
                       <span
-                        v-else
-                        class="px-3 py-1 bg-green-600 text-white text-xs rounded-lg inline-block"
+                        v-else-if="!isSelected(product.id)"
+                        class="px-3 py-1 bg-gray-200 text-gray-600 text-xs rounded-lg inline-block"
+                        title="This product is not enabled for product returns"
                       >
-                        Selected
+                        Not returnable
                       </span>
+                      <div v-else class="flex flex-col items-center gap-1">
+                        <span class="px-3 py-1 bg-green-600 text-white text-xs rounded-lg inline-block">
+                          Selected
+                        </span>
+                        <select
+                          v-model="selectedProducts.find((item) => item.id === product.id).return_condition"
+                          class="max-w-32 rounded border border-gray-300 px-2 py-1 text-xs"
+                          aria-label="Returned product condition"
+                        >
+                          <option value="sellable">Good condition</option>
+                          <option value="damaged">Damaged</option>
+                          <option value="expired">Expired</option>
+                        </select>
+                      </div>
                     </td>
                   </tr>
                   <tr v-if="filteredProducts.length === 0">
@@ -202,13 +223,13 @@
               <h3 class="text-lg font-semibold text-green-600 flex items-center gap-2">
                 🔄 Replacement Products
               </h3>
-              <span
-                class="text-xs text-white px-3 py-1.5 rounded-lg font-medium"
-                :class="replacementQtyMatches ? 'bg-green-600' : 'bg-red-600'"
-              >
-                Qty: Return {{ totalReturnQty }} vs Replacement {{ totalReplacementQty }}
+              <span class="text-xs text-blue-700 bg-blue-50 px-3 py-1.5 rounded-lg font-medium">
+                Return items: {{ totalReturnQty }} · Replacement items: {{ totalReplacementQty }}
               </span>
             </div>
+            <p class="mb-3 text-xs text-gray-500">
+              Replacement products are optional. Any value difference is refunded or collected.
+            </p>
 
             <div class="mt-4 space-y-4">
               <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -881,9 +902,6 @@ const totalReturnQty = computed(() =>
 const totalReplacementQty = computed(() =>
   replacementProducts.value.reduce((s, p) => s + (parseInt(p.quantity) || 0), 0)
 );
-const replacementQtyMatches = computed(
-  () => totalReplacementQty.value === totalReturnQty.value
-);
 
 const returnTotal = computed(() =>
   selectedProducts.value.reduce((total, product) => {
@@ -1008,6 +1026,7 @@ const addProduct = (product) => {
   selectedProducts.value.push({
     ...product,
     return_quantity: 1,
+    return_condition: "sellable",
   });
 };
 
@@ -1044,6 +1063,7 @@ const confirmAddProduct = () => {
   selectedProducts.value.push({
     ...currentProductToAdd.value,
     return_quantity: tempReturnQuantity.value,
+    return_condition: "sellable",
   });
 
   closeReturnQtyModal();
@@ -1056,12 +1076,7 @@ const clearSelection = () => {
 
 const canSubmit = () => {
   if (returnType.value === 1) {
-    // Product Return: Must have selected products, replacement products, and payment satisfied
-    return (
-      selectedProducts.value.length > 0 &&
-      replacementProducts.value.length > 0 &&
-      paymentSatisfied.value
-    );
+    return selectedProducts.value.length > 0 && paymentSatisfied.value;
   } else {
     // Cash Return: Must have refund amount and method
     return (
@@ -1420,6 +1435,7 @@ const submitReturn = () => {
     selected_products: selectedProducts.value.map((p) => ({
       sales_product_id: p.id,
       return_quantity: p.return_quantity,
+      return_condition: p.return_condition,
     })),
     replacement_products: replacementProducts.value.map((p) => ({
       product_id: p.product_id,
@@ -1447,7 +1463,14 @@ const submitReturn = () => {
     onError: (errors) => {
       processing.value = false;
       console.error("Return creation failed:", errors);
-      alert("Failed to create return. Please check the form and try again.");
+      const firstError = Object.values(errors).find(Boolean);
+      alert(
+        (Array.isArray(firstError) ? firstError[0] : firstError) ||
+          "Failed to create return. Please check the form and try again."
+      );
+    },
+    onFinish: () => {
+      processing.value = false;
     },
   });
 };

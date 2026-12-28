@@ -35,7 +35,7 @@ function handleImageError() {
             src="https://laravel.com/assets/img/welcome/background.svg"
         />
         <div
-            class="relative flex min-h-screen flex-col items-center justify-center selection:bg-[#FF2D20] selection:text-white"
+            class="relative flex min-h-screen flex-col items-center justify-center selection:bg-[#E85D04] selection:text-white"
         >
             <div class="relative w-full max-w-2xl px-6 lg:max-w-7xl">
                 <header

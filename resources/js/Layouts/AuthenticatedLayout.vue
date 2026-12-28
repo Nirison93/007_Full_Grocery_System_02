@@ -27,8 +27,8 @@ const showingNavigationDropdown = ref(false);
             />
         </Head>
 
-        <div class="min-h-screen bg-secondary">
-            <nav class="border-b border-gray-700 bg-secondary">
+        <div class="min-h-screen bg-app">
+            <nav class="border-b border-brand-primary-hover bg-brand-primary">
                 <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                     <div class="flex h-16 justify-between">
                         <div class="flex">
@@ -79,7 +79,7 @@ const showingNavigationDropdown = ref(false);
                                         <span class="inline-flex rounded-md">
                                             <button
                                                 type="button"
-                                                class="inline-flex items-center rounded-md border border-transparent bg-secondary px-3 py-2 text-sm font-medium leading-4 text-white transition duration-150 ease-in-out hover:text-gray-300 focus:outline-none"
+                                                class="inline-flex items-center rounded-md border border-transparent bg-brand-primary px-3 py-2 text-sm font-medium leading-4 text-white transition duration-150 ease-in-out hover:text-gray-300 focus:outline-none"
                                             >
                                                 {{ $page.props.auth.user.name }}
                                                 <svg class="-me-0.5 ms-2 h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
@@ -159,7 +159,7 @@ const showingNavigationDropdown = ref(false);
             </nav>
 
             <!-- Page Heading -->
-            <header class="bg-black shadow" v-if="$slots.header">
+            <header             class="bg-brand-primary shadow" v-if="$slots.header">
                 <div class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
                     <slot name="header" />
                 </div>
@@ -173,7 +173,7 @@ const showingNavigationDropdown = ref(false);
             <!-- App Footer -->
             <footer
                 v-if="$page.props.appSettings && $page.props.appSettings.app_footer"
-                class="bg-secondary border-t border-gray-700 py-4 mt-8"
+                class="bg-brand-primary border-t border-brand-primary-hover py-4 mt-8"
             >
                 <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                     <p class="text-center text-sm text-gray-400">

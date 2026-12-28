@@ -199,7 +199,7 @@ const getStatusText = (status) => {
 const getStatusColor = (status) => {
   const colors = {
     0: "bg-red-600",
-    1: "bg-[#22c55e]",
+    1: "bg-green-600",
     2: "bg-gray-600",
   };
   return colors[status] || "bg-gray-500";

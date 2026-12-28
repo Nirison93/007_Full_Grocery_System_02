@@ -14,7 +14,9 @@ use App\Models\Unit;
 use App\Models\ActivityLog;
 use App\Models\ProductAvailableQuantity;
 use App\Models\GoodsReceivedNote;
+use App\Services\BatchInventoryService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use Carbon\Carbon;
@@ -32,6 +34,38 @@ class ProductController extends Controller
         } while (Product::where('barcode', $barcode)->exists());
 
         return $barcode;
+    }
+
+    /**
+     * Generate a unique search code for a product based on its category's
+     * category_code, e.g. "DRY-0001", "DRY-0002", "MILK-0001".
+     */
+    private function generateProductSearchCode($categoryId)
+    {
+        if (empty($categoryId)) {
+            return null;
+        }
+
+        $category = Category::find($categoryId);
+
+        if (!$category || empty($category->category_code)) {
+            return null;
+        }
+
+        $prefix = strtoupper($category->category_code);
+
+        $lastNumber = 0;
+        Product::where('category_id', $categoryId)
+            ->where('product_search_code', 'like', $prefix . '-%')
+            ->pluck('product_search_code')
+            ->each(function ($code) use (&$lastNumber) {
+                $number = (int) substr($code, strrpos($code, '-') + 1);
+                if ($number > $lastNumber) {
+                    $lastNumber = $number;
+                }
+            });
+
+        return $prefix . '-' . str_pad($lastNumber + 1, 4, '0', STR_PAD_LEFT);
     }
 
     /**
@@ -62,6 +96,8 @@ class ProductController extends Controller
             'purchase_to_transfer_rate',
             'transfer_to_sales_rate',
             'return_product',
+            'batch_tracking_enabled',
+            'expiry_date_required',
             'status',
             'created_at',
             'updated_at'
@@ -73,12 +109,14 @@ class ProductController extends Controller
             'tax',
             'purchaseUnit',
             'salesUnit',
-            'transferUnit'
+            'transferUnit',
+            'batches.supplier'
         ]);
 
         if ($search !== '') {
             $productsQuery->where(function ($query) use ($search) {
                 $query->where('name', 'like', "%{$search}%")
+                    ->orWhere('barcode', 'like', "%{$search}%")
                     ->orWhereHas('brand', function ($brandQuery) use ($search) {
                         $brandQuery->where('name', 'like', "%{$search}%");
                     })
@@ -178,13 +216,16 @@ class ProductController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'barcode' => 'nullable|string|unique:products,barcode',
+            'barcode' => 'nullable|string',
             'brand_id' => 'nullable|exists:brands,id',
             'category_id' => 'nullable|exists:categories,id',
             'type_id' => 'nullable|exists:types,id',
             'discount_id' => 'nullable|exists:discounts,id',
             'tax_id' => 'nullable|exists:taxes,id',
 
+            'quantity' => 'required|numeric|min:0',
+            'batch_number' => ['nullable', 'string', 'regex:/^BATCH-\d{8}-\d{4}$/'],
+            'expire_date' => 'nullable|date',
             'shop_quantity' => 'nullable|numeric|min:0',
             'shop_low_stock_margin' => 'nullable|numeric|min:0',
 
@@ -194,6 +235,8 @@ class ProductController extends Controller
             'market_price' => 'nullable|numeric|min:0',
 
             'return_product' => 'nullable|boolean',
+            'batch_tracking_enabled' => 'nullable|boolean',
+            'expiry_date_required' => 'nullable|boolean',
 
             'purchase_unit_id' => 'nullable|exists:measurement_units,id',
             'sales_unit_id' => 'nullable|exists:measurement_units,id',
@@ -205,6 +248,11 @@ class ProductController extends Controller
             'status' => 'required|integer|in:0,1',
         ]);
 
+        $openingQuantity = (float) $validated['quantity'];
+        $openingBatchNumber = $validated['batch_number'] ?? $this->generateBatchNumber();
+        $openingExpiryDate = $validated['expire_date'] ?? null;
+        unset($validated['quantity'], $validated['batch_number'], $validated['expire_date']);
+
         // Generate barcode if empty
         if (empty($validated['barcode'])) {
             $validated['barcode'] = $this->generateBarcode();
@@ -212,8 +260,17 @@ class ProductController extends Controller
 
         // Return product convert to boolean
         $validated['return_product'] = $request->boolean('return_product');
+        $validated['batch_tracking_enabled'] = $request->boolean('batch_tracking_enabled');
+        $validated['expiry_date_required'] = $request->boolean('expiry_date_required');
+        $this->validateBatchSettings($request, null);
 
-        Product::create($validated);
+        // Auto-generate search code from category's category_code
+        $validated['product_search_code'] = $this->generateProductSearchCode($validated['category_id'] ?? null);
+
+        DB::transaction(function () use ($validated, $openingQuantity, $openingExpiryDate, $openingBatchNumber) {
+            $product = Product::create($validated);
+            $this->saveOpeningBatch($product, $openingQuantity, $openingExpiryDate, true, $openingBatchNumber);
+        });
 
         return redirect()->route('products.index')
             ->with('success', 'Product created successfully.');
@@ -259,12 +316,14 @@ class ProductController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'barcode' => 'nullable|string|unique:products,barcode,' . $product->id,
+            'barcode' => 'nullable|string',
             'brand_id' => 'nullable|exists:brands,id',
             'category_id' => 'nullable|exists:categories,id',
             'type_id' => 'nullable|exists:types,id',
             'discount_id' => 'nullable|exists:discounts,id',
             'tax_id' => 'nullable|exists:taxes,id',
+            'quantity' => 'required|numeric|min:0',
+            'expire_date' => 'nullable|date',
             'shop_quantity' => 'nullable|numeric|min:0',
             'shop_low_stock_margin' => 'nullable|numeric|min:0',
 
@@ -273,6 +332,8 @@ class ProductController extends Controller
             'retail_price' => 'nullable|numeric|min:0',
             'market_price' => 'nullable|numeric|min:0',
             'return_product' => 'nullable|boolean',
+            'batch_tracking_enabled' => 'nullable|boolean',
+            'expiry_date_required' => 'nullable|boolean',
             'purchase_unit_id' => 'nullable|exists:measurement_units,id',
             'sales_unit_id' => 'nullable|exists:measurement_units,id',
             'transfer_unit_id' => 'nullable|exists:measurement_units,id',
@@ -281,6 +342,10 @@ class ProductController extends Controller
             'status' => 'required|integer|in:0,1',
         ]);
 
+        $openingQuantity = (float) $validated['quantity'];
+        $openingExpiryDate = $validated['expire_date'] ?? null;
+        unset($validated['quantity'], $validated['expire_date']);
+
         // Generate barcode if product doesn't have one
         if (empty($product->barcode) && empty($validated['barcode'])) {
             $validated['barcode'] = $this->generateBarcode();
@@ -288,8 +353,20 @@ class ProductController extends Controller
 
         // Convert return_product to boolean
         $validated['return_product'] = $request->boolean('return_product');
+        $this->validateBatchSettings($request, $product);
+        if ($request->has('batch_tracking_enabled')) {
+            $validated['batch_tracking_enabled'] = $request->boolean('batch_tracking_enabled');
+        }
+        if ($request->has('expiry_date_required')) {
+            $validated['expiry_date_required'] = $request->boolean('expiry_date_required');
+        }
 
-        $product->update($validated);
+        $openingBatchNumber = $this->getOpeningBatchNumber($product);
+
+        DB::transaction(function () use ($product, $validated, $openingQuantity, $openingExpiryDate, $openingBatchNumber) {
+            $product->update($validated);
+            $this->saveOpeningBatch($product, $openingQuantity, $openingExpiryDate, true, $openingBatchNumber);
+        });
 
         return redirect()->route('products.index')
             ->with('success', 'Product updated successfully.');
@@ -301,6 +378,10 @@ class ProductController extends Controller
     public function destroy(Product $product)
     {
         try {
+            if ((int) $product->status === 2) {
+                return redirect()->back()->with('error', 'The default product cannot be deleted.');
+            }
+
             // Set status to inactive before soft deleting
             $product->status = 0;
             $product->save();
@@ -321,12 +402,14 @@ class ProductController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'barcode' => 'nullable|string|unique:products,barcode',
+            'barcode' => 'nullable|string',
             'brand_id' => 'nullable|exists:brands,id',
             'category_id' => 'nullable|exists:categories,id',
             'type_id' => 'nullable|exists:types,id',
             'discount_id' => 'nullable|exists:discounts,id',
             'tax_id' => 'nullable|exists:taxes,id',
+            'quantity' => 'required|numeric|min:0',
+            'expire_date' => 'nullable|date',
             'shop_quantity' => 'nullable|numeric|min:0',
             'shop_low_stock_margin' => 'nullable|numeric|min:0',
 
@@ -338,6 +421,8 @@ class ProductController extends Controller
             'retail_price' => 'nullable|numeric|min:0',
             'market_price' => 'nullable|numeric|min:0',
             'return_product' => 'nullable|boolean',
+            'batch_tracking_enabled' => 'nullable|boolean',
+            'expiry_date_required' => 'nullable|boolean',
             'purchase_unit_id' => 'nullable|exists:measurement_units,id',
             'sales_unit_id' => 'nullable|exists:measurement_units,id',
             'transfer_unit_id' => 'nullable|exists:measurement_units,id',
@@ -347,6 +432,11 @@ class ProductController extends Controller
             'status' => 'required|integer|in:0,1',
         ]);
 
+        $openingQuantity = (float) $validated['quantity'];
+        $openingBatchNumber = $this->generateBatchNumber();
+        $openingExpiryDate = $validated['expire_date'] ?? null;
+        unset($validated['quantity'], $validated['expire_date']);
+
         // Auto-generate barcode if not provided
         if (empty($validated['barcode'])) {
             $validated['barcode'] = $this->generateBarcode();
@@ -354,10 +444,177 @@ class ProductController extends Controller
 
         // Boolean cast
         $validated['return_product'] = $request->boolean('return_product');
+        $validated['batch_tracking_enabled'] = $request->boolean('batch_tracking_enabled');
+        $validated['expiry_date_required'] = $request->boolean('expiry_date_required');
+        $this->validateBatchSettings($request, null);
 
-        Product::create($validated);
+        // Auto-generate search code from category's category_code
+        $validated['product_search_code'] = $this->generateProductSearchCode($validated['category_id'] ?? null);
+
+        DB::transaction(function () use ($validated, $openingQuantity, $openingExpiryDate, $openingBatchNumber) {
+            $product = Product::create($validated);
+            $this->saveOpeningBatch($product, $openingQuantity, $openingExpiryDate, true, $openingBatchNumber);
+        });
 
         return redirect()->route('products.index')->with('success', 'Product duplicated successfully!');
+    }
+
+    public function stockUpdate(Request $request, Product $product, BatchInventoryService $batchInventory)
+    {
+        $validated = $request->validate([
+            'batch_number' => ['required', 'string', 'regex:/^BATCH-\d{8}-\d{4}$/'],
+            'quantity' => 'required|numeric|min:0.01',
+            'purchase_price' => 'required|numeric|min:0',
+            'selling_price' => 'required|numeric|min:0',
+            'wholesale_price' => 'required|numeric|min:0',
+            'expiry_date' => [$product->expiry_date_required ? 'required' : 'nullable', 'date'],
+        ]);
+
+        DB::transaction(function () use ($product, $validated, $batchInventory) {
+            $lockedProduct = Product::query()
+                ->whereKey($product->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $batchInventory->receiveManual(
+                $lockedProduct,
+                $validated['batch_number'],
+                $validated['expiry_date'] ?? null,
+                (float) $validated['quantity'],
+                (float) $validated['purchase_price'],
+                (float) $validated['selling_price'],
+                (float) $validated['wholesale_price']
+            );
+        });
+
+        return back()->with('success', 'Stock updated successfully.');
+    }
+
+    private function validateBatchSettings(Request $request, ?Product $product): void
+    {
+        $tracksBatches = $request->has('batch_tracking_enabled')
+            ? $request->boolean('batch_tracking_enabled')
+            : (bool) ($product?->batch_tracking_enabled);
+        $requiresExpiry = $request->has('expiry_date_required')
+            ? $request->boolean('expiry_date_required')
+            : (bool) ($product?->expiry_date_required);
+
+        if ($requiresExpiry && !$tracksBatches) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'expiry_date_required' => 'Expiry tracking requires batch tracking to be enabled.',
+            ]);
+        }
+
+        if (!$product) {
+            if ($tracksBatches && (float) $request->input('shop_quantity', 0) > 0) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'shop_quantity' => 'Batch-tracked products must receive their opening stock through a GRN.',
+                ]);
+            }
+
+            if (
+                $tracksBatches
+                && $requiresExpiry
+                && (float) $request->input('quantity', 0) > 0
+                && !$request->filled('expire_date')
+            ) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'expire_date' => 'An expiry date is required for the opening batch.',
+                ]);
+            }
+
+            return;
+        }
+
+        if ($tracksBatches && !$product->batch_tracking_enabled) {
+            $knownBatchStock = (float) $product->batches()->sum('available_sales_quantity');
+            if (abs((float) $product->shop_quantity - $knownBatchStock) > 0.00001) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'Existing stock must be fully reconciled to batches before enabling batch tracking.',
+                ]);
+            }
+        }
+
+        if (!$tracksBatches && $product->batch_tracking_enabled) {
+            $hasBatchHistory = $product->batches()
+                ->where(function ($query) {
+                    $query->where('received_sales_quantity', '>', 0)
+                        ->orWhere('available_sales_quantity', '>', 0)
+                        ->orWhere('quarantined_quantity', '>', 0);
+                })
+                ->exists();
+            if ($hasBatchHistory) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'Batch tracking cannot be disabled after batch stock has been received.',
+                ]);
+            }
+        }
+
+        if ($requiresExpiry && !$product->expiry_date_required) {
+            $hasUnidentifiedExpiryStock = $product->batches()
+                ->where('available_sales_quantity', '>', 0)
+                ->whereNull('expiry_date')
+                ->exists();
+            if ($hasUnidentifiedExpiryStock) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'expiry_date_required' => 'Every active batch needs an expiry date before requiring expiry tracking.',
+                ]);
+            }
+        }
+    }
+
+    private function generateBatchNumber(): string
+    {
+        $randomNumber = str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+
+        return 'BATCH-' . now()->format('Ymd') . '-' . $randomNumber;
+    }
+
+    private function getOpeningBatchNumber(Product $product): string
+    {
+        if ($product->batches()->where('batch_number', 'OPENING')->exists()) {
+            return 'OPENING';
+        }
+
+        return $product->batches()
+            ->whereNull('goods_received_note_id')
+            ->where('batch_number', 'like', 'BATCH-%')
+            ->orderBy('id')
+            ->value('batch_number') ?? 'OPENING';
+    }
+
+    private function saveOpeningBatch(
+        Product $product,
+        float $quantity,
+        ?string $expiryDate,
+        bool $updateShopQuantity,
+        string $batchNumber = 'OPENING'
+    ): void {
+        $batch = $product->batches()->firstOrNew(['batch_number' => $batchNumber]);
+
+        if ($quantity > 0 || $expiryDate !== null || $batch->exists || $batchNumber !== 'OPENING') {
+            $batch->expiry_date = $expiryDate;
+            $batch->available_sales_quantity = $quantity;
+            $batch->received_sales_quantity = $quantity;
+            $batch->quarantined_quantity = 0;
+
+            if (!$batch->exists) {
+                $batch->purchase_price = $product->purchase_price ?? 0;
+                $batch->selling_price = $product->retail_price ?? 0;
+                $batch->wholesale_price = $product->wholesale_price ?? 0;
+            }
+
+            $batch->save();
+        }
+
+        if ($product->batch_tracking_enabled) {
+            if ($quantity > 0 || $batch->exists) {
+                app(BatchInventoryService::class)->syncSellableQuantity($product);
+            }
+        } elseif ($updateShopQuantity) {
+            $product->shop_quantity = $quantity;
+            $product->save();
+        }
     }
 
     /**
